@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Ref = $(if ($env:MPV_AGENT_REF) { $env:MPV_AGENT_REF } else { "v1.0.0" }),
+    [string]$Ref = $(if ($env:MPV_AGENT_REF) { $env:MPV_AGENT_REF } else { "v1.0.1" }),
     [string]$ConfigDir = $env:MPV_CONFIG_DIR
 )
 

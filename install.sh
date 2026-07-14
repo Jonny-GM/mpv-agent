@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repository="Jonny-GM/mpv-agent"
-ref="${MPV_AGENT_REF:-v1.0.0}"
+ref="${MPV_AGENT_REF:-v1.0.1}"
 config_dir="${MPV_CONFIG_DIR:-}"
 
 usage() {

@@ -1,6 +1,11 @@
 import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
-import { boundedText, MAX_ERROR_CHARS, MAX_STATUS_CHARS } from "./protocol-limits.js";
+import {
+  boundedFinalMessage,
+  boundedText,
+  MAX_ERROR_CHARS,
+  MAX_STATUS_CHARS,
+} from "./protocol-limits.js";
 
 export function childOptions(workspace) {
   return {
@@ -142,7 +147,7 @@ export function messageFromText(value) {
 
 export function messageFromObject(value) {
   return value && typeof value === "object" && !Array.isArray(value) && typeof value.message === "string"
-    ? value.message.slice(0, MAX_STATUS_CHARS)
+    ? boundedFinalMessage(value.message)
     : undefined;
 }
 

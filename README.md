@@ -26,13 +26,13 @@ Windows, Linux, and macOS are supported.
 Windows PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/Jonny-GM/mpv-agent/v1.0.0/install.ps1 | iex
+irm https://raw.githubusercontent.com/Jonny-GM/mpv-agent/v1.0.1/install.ps1 | iex
 ```
 
 Linux or macOS:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Jonny-GM/mpv-agent/v1.0.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/Jonny-GM/mpv-agent/v1.0.1/install.sh | bash
 ```
 
 ## Configure

@@ -88,7 +88,7 @@ Built-in provider adapters do not require the agent's only output to be an `acti
 
 The agent may act during the task by invoking its command or provider-integrated gateway. At task completion, the adapter returns a normal helper response to Lua for user-facing status. That final response may have no actions if all mpv mutations already happened through the tool gateway.
 
-The adapter requests structured final output for Codex and Claude and parses OpenCode's JSON event stream. Completion must yield an object containing a string `message`; the adapter bounds that message to 240 characters. Missing or malformed completion output is a safe backend failure. Structured final output is a completion/reporting mechanism, not the primary mpv control mechanism for built-in provider adapters.
+The adapter requests structured final output for Codex and Claude and parses OpenCode's JSON event stream. Completion must yield an object containing a string `message`; final messages are bounded to 4000 Unicode characters, independently of the 240-character progress-status limit. An oversized final message is shortened at a word boundary and ends with an ellipsis rather than being silently cut mid-word. Missing or malformed completion output is a safe backend failure. Structured final output is a completion/reporting mechanism, not the primary mpv control mechanism for built-in provider adapters.
 
 When a provider CLI supplies structured progress events, the adapter forwards bounded status updates over the private request channel. A Codex command-execution start includes the bounded command string supplied by app-server rather than only a generic local-command label. Progress events are informational and cannot execute mpv actions.
 

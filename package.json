@@ -1,6 +1,6 @@
 {
   "name": "mpv-agent",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "A per-session AI agent for natural-language mpv automation with pluggable backends and validated mpv control.",
   "license": "MIT",

@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { promptForAgent } from "./agent-prompt.js";
-import { MAX_STATUS_CHARS, positiveInteger } from "./protocol-limits.js";
+import { MAX_FINAL_MESSAGE_CHARS, MAX_STATUS_CHARS, positiveInteger } from "./protocol-limits.js";
 import {
   createProviderWorkspace,
   resetProviderTransport,
@@ -13,7 +13,7 @@ import { createProviderRuntime } from "./provider-runtime.js";
 const FINAL_OUTPUT_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  properties: { message: { type: "string", maxLength: MAX_STATUS_CHARS } },
+  properties: { message: { type: "string", maxLength: MAX_FINAL_MESSAGE_CHARS } },
   required: ["message"],
 };
 

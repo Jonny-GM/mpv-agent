@@ -1,0 +1,17 @@
+{
+  "name": "mpv-agent",
+  "version": "1.0.0",
+  "private": true,
+  "description": "A per-session AI agent for natural-language mpv automation with pluggable backends and validated mpv control.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Jonny-GM/mpv-agent.git"
+  },
+  "homepage": "https://github.com/Jonny-GM/mpv-agent#readme",
+  "bugs": "https://github.com/Jonny-GM/mpv-agent/issues",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  }
+}

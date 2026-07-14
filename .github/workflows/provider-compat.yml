@@ -1,0 +1,44 @@
+name: Provider compatibility
+
+on:
+  schedule:
+    - cron: "23 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cli-surfaces:
+    name: ${{ matrix.provider }} CLI
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - provider: Codex
+            package: "@openai/codex"
+            command: codex
+          - provider: Claude Code
+            package: "@anthropic-ai/claude-code"
+            command: claude
+          - provider: OpenCode
+            package: opencode-ai
+            command: opencode
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --global "${{ matrix.package }}"
+      - run: ${{ matrix.command }} --version
+
+  opencode-headless:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: npm install --global opencode-ai
+      - run: node scripts/opencode-compat-smoke.js

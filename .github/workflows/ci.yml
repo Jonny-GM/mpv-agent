@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Node 20 · ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - run: node scripts/run-tests.js
+      - name: Bootstrap smoke (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/mpv-agent.tar.gz"
+          git archive --format=tar.gz --prefix=mpv-agent/ HEAD -o "$archive"
+          export MPV_AGENT_ARCHIVE="$archive"
+          export MPV_AGENT_INSTALL_ROOT="$RUNNER_TEMP/managed"
+          export MPV_CONFIG_DIR="$RUNNER_TEMP/mpv-config"
+          bash install.sh
+          bash install.sh
+          grep -q '^backend=none$' "$MPV_CONFIG_DIR/script-opts/mpv-agent.conf"
+          test -f "$MPV_CONFIG_DIR/script-opts/mpv-agent.install.json"
+      - name: Bootstrap smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "mpv-agent.zip"
+          git archive --format=zip --prefix=mpv-agent/ HEAD -o $archive
+          $env:MPV_AGENT_ARCHIVE = $archive
+          $env:MPV_AGENT_INSTALL_ROOT = Join-Path $env:RUNNER_TEMP "managed"
+          $env:MPV_CONFIG_DIR = Join-Path $env:RUNNER_TEMP "mpv-config"
+          & ./install.ps1
+          & ./install.ps1
+          if ((Get-Content (Join-Path $env:MPV_CONFIG_DIR "script-opts/mpv-agent.conf")) -notcontains "backend=none") {
+            throw "bootstrap did not install backend=none"
+          }
+          if (-not (Test-Path (Join-Path $env:MPV_CONFIG_DIR "script-opts/mpv-agent.install.json"))) {
+            throw "bootstrap did not write its manifest"
+          }
+
+  whitespace:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: git diff --check $(git hash-object -t tree /dev/null) HEAD

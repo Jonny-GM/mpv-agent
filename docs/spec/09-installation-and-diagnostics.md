@@ -12,7 +12,7 @@ Each bootstrap downloads the selected GitHub source archive, hashes and validate
 - `~/Library/Application Support/mpv-agent` on macOS;
 - `%LOCALAPPDATA%\mpv-agent` on Windows.
 
-`MPV_AGENT_INSTALL_ROOT` overrides that managed root. `MPV_AGENT_REF` or `--ref`/`-Ref` selects a tag or simple branch name and defaults to the current release tag, `v1.0.0`. `MPV_CONFIG_DIR` or `--config-dir`/`-ConfigDir` selects the mpv configuration directory. A ref contains only letters, numbers, dot, underscore, and hyphen. `GITHUB_TOKEN`, when present, is sent as a bearer token for private archive access; callers fetching the bootstrap itself from a private repository must likewise authenticate that request.
+`MPV_AGENT_INSTALL_ROOT` overrides that managed root. `MPV_AGENT_REF` or `--ref`/`-Ref` selects a tag or simple branch name and defaults to the current release tag, `v1.0.1`. `MPV_CONFIG_DIR` or `--config-dir`/`-ConfigDir` selects the mpv configuration directory. A ref contains only letters, numbers, dot, underscore, and hyphen. `GITHUB_TOKEN`, when present, is sent as a bearer token for private archive access; callers fetching the bootstrap itself from a private repository must likewise authenticate that request.
 
 After validation, the bootstrap invokes the managed snapshot's normal `install` command. Running the bootstrap again is the remote update path: configuration is preserved, while the manifest is repointed to the downloaded snapshot. Snapshots are not overwritten or automatically deleted because a running mpv instance may still reference an older helper. The bootstrap never installs Node.js, mpv, or provider CLIs.
 

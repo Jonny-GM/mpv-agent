@@ -48,14 +48,17 @@ local show_approval
 
 local gui = {
     open = false,
-    input = nil,
-    input_available = nil,
     background_overlay = mp.create_osd_overlay("ass-events"),
     overlay = mp.create_osd_overlay("ass-events"),
     entries = {},
     next_entry_id = 1,
     draft = "",
     cursor = 1,
+    composer_first_line = 1,
+    history = {},
+    history_position = 1,
+    history_draft = "",
+    ime_was_enabled = false,
     scroll = 0,
     max_scroll = 0,
     scroll_step = 25,
@@ -72,7 +75,6 @@ local gui = {
     selection_bindings = {},
     busy_bindings = {},
     approval_bindings = {},
-    reopen_draft = nil,
 }
 
 local allowed_actions = {
@@ -149,11 +151,20 @@ local function enabled()
     return opts.enabled == "yes"
 end
 
+local function utf8_chars(value)
+    local chars = {}
+    for char in tostring(value or ""):gmatch("[%z\1-\127\194-\244][\128-\191]*") do
+        chars[#chars + 1] = char
+    end
+    return chars
+end
+
 local function bounded_text(value, maximum)
     local text = tostring(value or "")
     maximum = maximum or 4000
-    if #text > maximum then
-        return string.sub(text, 1, maximum - 3) .. "..."
+    local chars = utf8_chars(text)
+    if #chars > maximum then
+        return table.concat(chars, "", 1, maximum - 1) .. "…"
     end
     return text
 end
@@ -214,12 +225,48 @@ local function gui_access_label()
     return table.concat(parts, " · ")
 end
 
-local function utf8_chars(value)
-    local chars = {}
-    for char in tostring(value or ""):gmatch("[%z\1-\127\194-\244][\128-\191]*") do
-        chars[#chars + 1] = char
+local function next_utf8(value, position)
+    local text = tostring(value or "")
+    if position > #text then
+        return position
     end
-    return chars
+    repeat
+        position = position + 1
+    until position > #text or text:byte(position) < 0x80 or text:byte(position) > 0xbf
+    return position
+end
+
+local function previous_utf8(value, position)
+    local text = tostring(value or "")
+    if position <= 1 then
+        return position
+    end
+    repeat
+        position = position - 1
+    until position <= 1 or text:byte(position) < 0x80 or text:byte(position) > 0xbf
+    return position
+end
+
+local function utf8_cursor_index(value, byte_position)
+    local position = 1
+    local index = 0
+    local text = tostring(value or "")
+    while position < byte_position and position <= #text do
+        position = next_utf8(text, position)
+        index = index + 1
+    end
+    return index
+end
+
+local function utf8_byte_position(value, character_index)
+    local position = 1
+    local remaining = math.max(0, tonumber(character_index) or 0)
+    local text = tostring(value or "")
+    while remaining > 0 and position <= #text do
+        position = next_utf8(text, position)
+        remaining = remaining - 1
+    end
+    return position
 end
 
 local function wrap_line(value, maximum)
@@ -260,6 +307,70 @@ local function wrap_text(value, maximum)
         end
     end
     return lines
+end
+
+local function gui_composer_layout(value, cursor, maximum)
+    local chars = utf8_chars(value)
+    local lines = {}
+    local position = 1
+    local function append_line(first, last, start_index, end_index)
+        lines[#lines + 1] = {
+            chars = first <= last and { unpack_args(chars, first, last) } or {},
+            start_index = start_index,
+            end_index = end_index,
+        }
+    end
+
+    if #chars == 0 then
+        append_line(1, 0, 0, 0)
+    else
+        while position <= #chars do
+            local limit = math.min(position + maximum - 1, #chars)
+            local newline
+            for index = position, limit do
+                if chars[index] == "\n" then
+                    newline = index
+                    break
+                end
+            end
+            if newline then
+                append_line(position, newline - 1, position - 1, newline - 1)
+                position = newline + 1
+                if newline == #chars then
+                    append_line(position, position - 1, newline, newline)
+                end
+            elseif limit < #chars then
+                local last = limit
+                for index = limit, position + math.floor(maximum / 2), -1 do
+                    if chars[index]:match("%s") then
+                        last = index
+                        break
+                    end
+                end
+                append_line(position, last, position - 1, last)
+                position = last + 1
+            else
+                append_line(position, #chars, position - 1, #chars)
+                position = #chars + 1
+            end
+        end
+    end
+
+    local cursor_index = utf8_cursor_index(value, cursor)
+    local cursor_line = #lines
+    for index = #lines, 1, -1 do
+        if lines[index].start_index == cursor_index then
+            cursor_line = index
+            break
+        end
+        if cursor_index >= lines[index].start_index and cursor_index <= lines[index].end_index then
+            cursor_line = index
+            break
+        end
+    end
+    local line = lines[cursor_line]
+    local cursor_column = math.max(0, math.min(#line.chars, cursor_index - line.start_index))
+    return lines, cursor_line, cursor_column
 end
 
 local function gui_entry_label(kind)
@@ -343,13 +454,6 @@ local function gui_draw_rect(ass, x1, y1, x2, y2, color, alpha)
     ass:draw_start()
     ass:rect_cw(x1, y1, x2, y2)
     ass:draw_stop()
-end
-
-local function gui_input_scale(height)
-    if mp.get_property_native("osd-scale-by-window", true) then
-        return height / 720
-    end
-    return mp.get_property_number("display-hidpi-scale", 1)
 end
 
 local function gui_osc_bottom_margin(height)
@@ -548,6 +652,71 @@ local function gui_render_transcript(ass, panel_x, panel_width, body_top, body_b
     end
 end
 
+local function gui_render_composer(ass, lines, cursor_line, cursor_column, first_line,
+        panel_x, panel_width, body_bottom, panel_bottom, padding, scale, line_height)
+    local visible_lines = math.min(4, #lines)
+    local text_x = panel_x + padding + 18 * scale
+    local text_top = body_bottom + 8 * scale
+    local clip = "\\clip(" .. tostring(math.floor(text_x - 2 * scale))
+        .. "," .. tostring(math.floor(text_top - 2 * scale))
+        .. "," .. tostring(math.floor(panel_x + panel_width - padding))
+        .. "," .. tostring(math.floor(text_top + visible_lines * line_height + 2 * scale)) .. ")"
+
+    ass:new_event()
+    ass:an(7)
+    ass:pos(panel_x + padding, text_top)
+    ass:append("{\\fs" .. tostring(math.floor(26 * scale))
+        .. "\\b1\\bord0\\shad0\\1c&H77C8FF&}›")
+
+    local last_line = math.min(#lines, first_line + visible_lines - 1)
+    for line_index = first_line, last_line do
+        local line = lines[line_index]
+        local before = line.chars
+        local after = {}
+        if line_index == cursor_line then
+            before = cursor_column > 0 and { unpack_args(line.chars, 1, cursor_column) } or {}
+            after = cursor_column < #line.chars
+                and { unpack_args(line.chars, cursor_column + 1, #line.chars) } or {}
+        end
+        ass:new_event()
+        ass:an(7)
+        ass:pos(text_x, text_top + (line_index - first_line) * line_height)
+        local style = "{" .. clip .. "\\fs" .. tostring(math.floor(21 * scale))
+            .. "\\bord0.7\\shad0\\1c&HFFFFFF&}"
+        ass:append(style .. ass_escape(table.concat(before)))
+        if line_index == cursor_line then
+            local cursor_height = math.floor(21 * scale * 8)
+            ass:append("{\\r\\blur0\\3c&HFFFFFF&\\xbord0.5\\ybord0\\xshad0\\yshad0"
+                .. "\\p4\\pbo24}m 0 0 l 1 0 l 1 " .. tostring(cursor_height)
+                .. " l 0 " .. tostring(cursor_height) .. "{\\p0}")
+            ass:append(style .. ass_escape(table.concat(after)))
+        end
+    end
+
+    if #lines > visible_lines then
+        local track_x2 = panel_x + panel_width - 8 * scale
+        local track_x1 = track_x2 - 3 * scale
+        local track_top = text_top
+        local track_bottom = text_top + visible_lines * line_height - 3 * scale
+        local track_height = track_bottom - track_top
+        local thumb_height = math.max(12 * scale, track_height * visible_lines / #lines)
+        local travel = track_height - thumb_height
+        local maximum_first = math.max(1, #lines - visible_lines + 1)
+        local progress = maximum_first == 1 and 0 or (first_line - 1) / (maximum_first - 1)
+        local thumb_top = track_top + travel * progress
+        gui_draw_rect(ass, track_x1, track_top, track_x2, track_bottom, "&H555555&", "70")
+        gui_draw_rect(ass, track_x1, thumb_top, track_x2, thumb_top + thumb_height, "&HBBBBBB&", "18")
+    end
+
+    gui.hitboxes[#gui.hitboxes + 1] = {
+        kind = "composer",
+        x1 = panel_x,
+        y1 = body_bottom,
+        x2 = panel_x + panel_width,
+        y2 = panel_bottom,
+    }
+end
+
 local function gui_render_approval(ass, panel_x, panel_width, panel_bottom, body_top, padding, scale)
     if not active_approval then
         return
@@ -648,7 +817,20 @@ local function gui_render()
     local panel_y = panel_bottom - panel_height
     local padding = 18 * scale
     local header_height = 46 * scale
-    local composer_height = 64 * scale
+    local composer_line_height = 25 * scale
+    local composer_width = panel_width - padding * 2 - 24 * scale
+    local composer_chars = math.max(12, math.floor(composer_width / (12.5 * scale)))
+    local composer_lines, composer_cursor_line, composer_cursor_column =
+        gui_composer_layout(gui.draft, gui.cursor, composer_chars)
+    local visible_composer_lines = math.min(4, #composer_lines)
+    local maximum_composer_first = math.max(1, #composer_lines - visible_composer_lines + 1)
+    gui.composer_first_line = math.max(1, math.min(gui.composer_first_line, maximum_composer_first))
+    if composer_cursor_line < gui.composer_first_line then
+        gui.composer_first_line = composer_cursor_line
+    elseif composer_cursor_line >= gui.composer_first_line + visible_composer_lines then
+        gui.composer_first_line = composer_cursor_line - visible_composer_lines + 1
+    end
+    local composer_height = (36 + visible_composer_lines * 25) * scale
     local body_top = panel_y + header_height
     local body_bottom = panel_bottom - composer_height
     local line_height = 25 * scale
@@ -666,12 +848,9 @@ local function gui_render()
     gui_render_transcript(ass, panel_x, panel_width, body_top, body_bottom,
         padding, scale, line_height, maximum_chars)
 
-    local input_scale = gui_input_scale(height)
-    ass:new_event()
-    ass:an(1)
-    ass:pos(panel_x + padding, height - osc_bottom - 48 * input_scale)
-    ass:append("{\\fs" .. tostring(math.floor(26 * input_scale))
-        .. "\\b1\\bord0\\shad0\\1c&H77C8FF&}›")
+    gui_render_composer(ass, composer_lines, composer_cursor_line, composer_cursor_column,
+        gui.composer_first_line, panel_x, panel_width, body_bottom, panel_bottom,
+        padding, scale, composer_line_height)
 
     gui_render_approval(ass, panel_x, panel_width, panel_bottom, body_top, padding, scale)
 
@@ -866,15 +1045,162 @@ local function gui_set_selected(entry_id)
     gui_render()
 end
 
-local function gui_close()
-    if gui.input then
-        gui.input.terminate()
-    else
-        gui.open = false
-        gui_remove_bindings()
-        pcall(mp.set_property_native, "user-data/mpv-agent/gui-open", false)
-        gui_render()
+local function gui_focus_composer()
+    if gui.selected_id then
+        gui.selected_id = nil
+        gui_remove_selection_bindings()
     end
+end
+
+local function gui_edit_finished()
+    gui.history_position = #gui.history + 1
+    gui_focus_composer()
+    gui_render()
+end
+
+local function gui_insert_text(value)
+    local text = tostring(value or ""):gsub("\r\n", "\n"):gsub("\r", "\n")
+    if text == "" then
+        return
+    end
+    gui.draft = gui.draft:sub(1, gui.cursor - 1) .. text .. gui.draft:sub(gui.cursor)
+    gui.cursor = gui.cursor + #text
+    gui_edit_finished()
+end
+
+local function gui_backspace()
+    if gui.cursor <= 1 then
+        return
+    end
+    local previous = previous_utf8(gui.draft, gui.cursor)
+    gui.draft = gui.draft:sub(1, previous - 1) .. gui.draft:sub(gui.cursor)
+    gui.cursor = previous
+    gui_edit_finished()
+end
+
+local function gui_delete()
+    if gui.cursor > #gui.draft then
+        return
+    end
+    gui.draft = gui.draft:sub(1, gui.cursor - 1)
+        .. gui.draft:sub(next_utf8(gui.draft, gui.cursor))
+    gui_edit_finished()
+end
+
+local function gui_move_cursor(direction)
+    if direction < 0 then
+        gui.cursor = previous_utf8(gui.draft, gui.cursor)
+    else
+        gui.cursor = next_utf8(gui.draft, gui.cursor)
+    end
+    gui_focus_composer()
+    gui_render()
+end
+
+local function gui_move_word(direction)
+    local chars = utf8_chars(gui.draft)
+    local index = utf8_cursor_index(gui.draft, gui.cursor)
+    if direction < 0 then
+        while index > 0 and chars[index]:match("%s") do
+            index = index - 1
+        end
+        while index > 0 and not chars[index]:match("%s") do
+            index = index - 1
+        end
+    else
+        while index < #chars and not chars[index + 1]:match("%s") do
+            index = index + 1
+        end
+        while index < #chars and chars[index + 1]:match("%s") do
+            index = index + 1
+        end
+    end
+    gui.cursor = utf8_byte_position(gui.draft, index)
+    gui_focus_composer()
+    gui_render()
+end
+
+local function gui_delete_word(direction)
+    local original = gui.cursor
+    gui_move_word(direction)
+    local target = gui.cursor
+    if direction < 0 then
+        gui.draft = gui.draft:sub(1, target - 1) .. gui.draft:sub(original)
+        gui.cursor = target
+    else
+        gui.draft = gui.draft:sub(1, original - 1) .. gui.draft:sub(target)
+        gui.cursor = original
+    end
+    gui_edit_finished()
+end
+
+local function gui_move_history(direction)
+    local final_position = #gui.history + 1
+    if gui.history_position == final_position then
+        gui.history_draft = gui.draft
+    end
+    local position = math.max(1, math.min(final_position, gui.history_position + direction))
+    if #gui.history == 0 or position == gui.history_position then
+        return
+    end
+    gui.history_position = position
+    gui.draft = position == final_position and gui.history_draft or gui.history[position]
+    gui.cursor = #gui.draft + 1
+    gui.composer_first_line = 1
+    gui_focus_composer()
+    gui_render()
+end
+
+local function gui_add_history(text)
+    for index = #gui.history, 1, -1 do
+        if gui.history[index] == text then
+            table.remove(gui.history, index)
+            break
+        end
+    end
+    gui.history[#gui.history + 1] = text
+    gui.history_position = #gui.history + 1
+    gui.history_draft = ""
+end
+
+local function gui_paste()
+    pcall(mp.commandv, "update-clipboard", "text")
+    local ok, text = pcall(mp.get_property, "clipboard/text", "")
+    if not ok then
+        gui_set_notice("Clipboard unavailable")
+        return
+    end
+    gui_insert_text(text)
+end
+
+local function gui_submit_draft()
+    if request_state.id then
+        gui_set_notice("Request already running")
+        return
+    end
+    if trim(gui.draft) == "" then
+        gui_set_notice("Enter a request")
+        return
+    end
+    local text = gui.draft
+    gui_add_history(text)
+    gui.draft = ""
+    gui.cursor = 1
+    gui.composer_first_line = 1
+    gui_render()
+    submit_prompt(text)
+end
+
+local function gui_close()
+    if not gui.open then
+        return
+    end
+    gui.open = false
+    gui_remove_bindings()
+    pcall(mp.set_property_native, "input-ime", gui.ime_was_enabled)
+    pcall(mp.set_property_native, "user-data/mpv/console/open", false)
+    pcall(mp.set_property_native, "user-data/mpv-agent/gui-open", false)
+    gui_render()
 end
 
 local function gui_on_click()
@@ -904,6 +1230,8 @@ local function gui_on_click()
                 end
             elseif box.kind == "entry" then
                 gui_set_selected(box.entry_id)
+            elseif box.kind == "composer" then
+                gui_set_selected(nil)
             end
             return
         end
@@ -993,8 +1321,76 @@ local function gui_install_busy_bindings()
     end
 end
 
+local function gui_install_input_bindings()
+    local repeatable = { repeatable = true }
+    local bindings = {
+        { "ENTER", "input-enter", gui_submit_draft },
+        { "KP_ENTER", "input-kp-enter", gui_submit_draft },
+        { "Shift+ENTER", "input-newline", function() gui_insert_text("\n") end },
+        { "BS", "input-backspace", gui_backspace },
+        { "Shift+BS", "input-shift-backspace", gui_backspace },
+        { "DEL", "input-delete", gui_delete },
+        { "Shift+DEL", "input-shift-delete", gui_delete },
+        { "LEFT", "input-left", function() gui_move_cursor(-1) end },
+        { "RIGHT", "input-right", function() gui_move_cursor(1) end },
+        { "Ctrl+LEFT", "input-word-left", function() gui_move_word(-1) end },
+        { "Ctrl+RIGHT", "input-word-right", function() gui_move_word(1) end },
+        { "Ctrl+BS", "input-delete-word-left", function() gui_delete_word(-1) end },
+        { "Ctrl+DEL", "input-delete-word-right", function() gui_delete_word(1) end },
+        { "HOME", "input-home", function()
+            gui.cursor = 1
+            gui_focus_composer()
+            gui_render()
+        end },
+        { "END", "input-end", function()
+            gui.cursor = #gui.draft + 1
+            gui_focus_composer()
+            gui_render()
+        end },
+        { "Ctrl+e", "input-ctrl-end", function()
+            gui.cursor = #gui.draft + 1
+            gui_focus_composer()
+            gui_render()
+        end },
+        { "UP", "input-history-up", function() gui_move_history(-1) end },
+        { "DOWN", "input-history-down", function() gui_move_history(1) end },
+        { "Ctrl+v", "input-paste", gui_paste },
+        { "Meta+v", "input-meta-paste", gui_paste },
+        { "Shift+INS", "input-primary-paste", gui_paste },
+        { "Ctrl+k", "input-delete-to-end", function()
+            gui.draft = gui.draft:sub(1, gui.cursor - 1)
+            gui_edit_finished()
+        end },
+        { "Ctrl+u", "input-delete-to-start", function()
+            gui.draft = gui.draft:sub(gui.cursor)
+            gui.cursor = 1
+            gui_edit_finished()
+        end },
+        { "KP_DEC", "input-kp-decimal", function() gui_insert_text(".") end },
+        { "KP_ADD", "input-kp-add", function() gui_insert_text("+") end },
+        { "KP_SUBTRACT", "input-kp-subtract", function() gui_insert_text("-") end },
+        { "KP_MULTIPLY", "input-kp-multiply", function() gui_insert_text("*") end },
+        { "KP_DIVIDE", "input-kp-divide", function() gui_insert_text("/") end },
+    }
+    for _, binding in ipairs(bindings) do
+        gui_add_binding(binding[1], binding[2], binding[3], repeatable)
+    end
+    for digit = 0, 9 do
+        local value = tostring(digit)
+        gui_add_binding("KP" .. value, "input-kp-" .. value, function()
+            gui_insert_text(value)
+        end, repeatable)
+    end
+    gui_add_binding("any_unicode", "input-text", function(info)
+        if info.key_text and (info.event == "press" or info.event == "down" or info.event == "repeat") then
+            gui_insert_text(info.key_text)
+        end
+    end, { repeatable = true, complex = true })
+end
+
 local function gui_install_bindings()
     gui_remove_bindings()
+    gui_install_input_bindings()
     gui_add_binding(opts.key_copy, "copy", gui_copy_selected)
     gui_add_binding(opts.key_copy_transcript, "copy-transcript", gui_copy_transcript)
     gui_add_binding("WHEEL_UP", "scroll-up", function() gui_scroll(1) end, { repeatable = true })
@@ -1039,85 +1435,22 @@ local function gui_open()
     if not gui_prerequisites_available() then
         return false
     end
-    if gui.input_available == nil then
-        local ok, input = pcall(require, "mp.input")
-        gui.input_available = ok and input and input.get and true or false
-        gui.input = gui.input_available and input or nil
-        if not gui.input_available then
-            msg.error("mpv-agent GUI requires mpv 0.41+ with the built-in console and mp.input")
-            return false
-        end
-    end
     if gui.open then
         gui_render()
         return true
     end
-
-    local width, height = mp.get_osd_size()
-    local panel_scale = math.max(0.8, math.min(1.8, height / 720))
-    local input_scale = gui_input_scale(height)
-    local panel_x = width * 0.1
-    local input_margin_x = (panel_x + 18 * panel_scale) / input_scale + 12
-
-    gui.input.get({
-        id = "mpv-agent-chat",
-        prompt = "",
-        default_text = gui.draft,
-        cursor_position = gui.cursor,
-        keep_open = true,
-        console_opt_overrides = {
-            font_size = 22,
-            border_size = 1.2,
-            margin_x = input_margin_x,
-            margin_y = 48,
-            scale_with_window = "auto",
-        },
-        opened = function()
-            gui.open = true
-            gui.reopen_draft = nil
+    gui.open = true
+    gui.history_position = #gui.history + 1
+    gui.ime_was_enabled = mp.get_property_native("input-ime", false) and true or false
+    pcall(mp.set_property_native, "input-ime", true)
+    pcall(mp.set_property_native, "user-data/mpv/console/open", true)
+    gui_install_bindings()
+    gui_render()
+    mp.add_timeout(0, function()
+        if gui.open then
             pcall(mp.set_property_native, "user-data/mpv-agent/gui-open", true)
-            gui_install_bindings()
-            gui_render()
-        end,
-        edited = function(text)
-            gui.draft = tostring(text or "")
-            gui.cursor = #gui.draft + 1
-        end,
-        submit = function(text)
-            text = tostring(text or "")
-            gui.draft = text
-            if request_state.id then
-                gui_set_notice("Request already running")
-                gui.reopen_draft = text
-                mp.add_timeout(0, function()
-                    if gui.open then
-                        gui.open = false
-                        gui_open()
-                    end
-                end)
-                return
-            end
-            if trim(text) == "" then
-                return
-            end
-            gui.draft = ""
-            gui.cursor = 1
-            submit_prompt(text)
-        end,
-        closed = function(line, cursor)
-            if gui.reopen_draft ~= nil then
-                gui.draft = gui.reopen_draft
-                gui.cursor = #gui.draft + 1
-            else
-                gui.draft = tostring(line or gui.draft or "")
-                gui.cursor = tonumber(cursor) or (#gui.draft + 1)
-            end
-            gui.open = false
-            gui_remove_bindings()
-            pcall(mp.set_property_native, "user-data/mpv-agent/gui-open", false)
-            gui_render()
-        end,
-    })
+        end
+    end)
     return true
 end
 
@@ -2548,9 +2881,7 @@ if enabled() then
     end)
 
     mp.register_event("shutdown", function()
-        gui.open = false
-        gui_remove_bindings()
-        gui_render()
+        gui_close()
         shutdown_helper_server()
     end)
 end

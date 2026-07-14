@@ -2,7 +2,7 @@
 
 mpv-agent presents interaction through one in-window chat panel owned by the Lua script. It does not use transient OSD messages for its own prompts, progress, completion, or errors.
 
-The panel is an mpv-native UI: a script-owned ASS overlay renders its header and transcript, while mpv's `mp.input` console provides the editable composer. It does not require an external window, browser, GUI toolkit, uosc, or another OSC.
+The panel is an mpv-native, script-owned ASS overlay that renders its header, transcript, and editable composer. It does not require an external window, browser, GUI toolkit, uosc, another OSC, or mpv's built-in console.
 
 ## Session Scope
 
@@ -16,7 +16,7 @@ The script publishes `user-data/mpv-agent/gui-open` as a boolean so other script
 
 ## Layout
 
-The panel is bottom-docked and centered, targets 80 percent of the OSD width, and uses at most 55 percent of its height. When an active OSC publishes a bottom margin through `user-data/osc/margins`, the panel moves above that margin so its separately rendered composer remains aligned with mpv's input cursor. It follows margin changes while open, including OSCs that appear only while paused. The panel scales with the mpv window and display HiDPI factor, inherits the configured mpv OSD font, and uses a bounded opaque background so text remains legible over video.
+The panel is bottom-docked and centered, targets 80 percent of the OSD width, and uses at most 55 percent of its height. When an active OSC publishes a bottom margin through `user-data/osc/margins`, the panel moves above that margin. It follows margin changes while open, including OSCs that appear only while paused. The panel scales with the mpv window and display HiDPI factor, inherits the configured mpv OSD font, and uses a bounded opaque background so text remains legible over video.
 
 The header shows:
 
@@ -56,7 +56,7 @@ If an unhealthy helper is replaced, the GUI appends a system boundary stating th
 
 ## Composer
 
-The composer uses mpv's `mp.input` editing behavior, including Unicode input, IME activation, cursor movement, prompt history, and native clipboard paste.
+The script-owned composer accepts mpv Unicode key input, activates the platform IME while open, supports cursor movement and in-memory prompt history, and pastes through mpv's native clipboard.
 
 - Enter submits the current draft.
 - Shift+Enter inserts a newline.
@@ -67,7 +67,7 @@ The composer uses mpv's `mp.input` editing behavior, including Unicode input, IM
 - Escape leaves the panel and any pending approval unchanged.
 - Empty or whitespace-only drafts do not submit.
 
-The script renders the composer chevron separately from mpv's editable input and aligns the editable region immediately after it. Every explicit or automatically wrapped composer line remains inside the panel and uses the same left edge.
+The composer starts at one line and grows upward as explicit or automatic wrapping is needed, up to four visible lines. Every line remains clipped to the panel and uses the same left edge after the accent chevron. Beyond four lines, the composer scrolls internally to keep the cursor visible and shows a proportional scrollbar; the transcript viewport yields the corresponding height while the composer grows.
 
 Submitting appends a user entry and clears the composer. While a request is active, the user may edit a next draft, but Send is disabled and there is no implicit queue. An attempted submit while busy preserves the draft and active request.
 
@@ -106,7 +106,7 @@ The generic `mpv_show_osd` gateway operation remains available when an agent int
 
 ## Compatibility
 
-The interactive GUI requires mpv 0.41 or newer, an active video OSD, the built-in console script, and a working native clipboard backend for copy/paste. Startup feature detection reports missing GUI prerequisites through diagnostic logging. Headless script-message requests may still run, but have no interactive GUI.
+The interactive GUI requires mpv 0.41 or newer and an active video OSD. Copy and paste additionally require a working native clipboard backend. Startup feature detection reports missing GUI prerequisites through diagnostic logging. Headless script-message requests may still run, but have no interactive GUI.
 
 ## Approvals
 

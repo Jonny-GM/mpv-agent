@@ -25,7 +25,7 @@ export function promptForAgent(adapter, request, workspace, includeStatic, optio
     ...toolInstructions,
     "",
     "Mutating mpv commands are sent to Lua for validation and executed before the tool returns. Do not use raw mpv IPC.",
-    "When finished, return a JSON object matching {\"message\":\"short status\"}.",
+    "When finished, return a JSON object matching {\"message\":\"concise completion message\"}.",
     ...(userInstructions ? [
       "",
       "Additional user-configured instructions:",

@@ -122,6 +122,17 @@ async function main() {
       return;
     }
 
+    const longDraft = `${"wrap this long composer prompt inside the panel ".repeat(18)}\nUnicode stays intact: שלום 😀`;
+    await ipc.command(["set_property", "clipboard/text", longDraft]);
+    await sleep(100);
+    await ipc.command(["keypress", "Ctrl+v"]);
+    await ipc.command(["keypress", "Ctrl+c"]);
+    await waitFor(async () => {
+      await ipc.command(["update-clipboard", "text", 100]);
+      return await ipc.command(["get_property", "clipboard/text"]) === longDraft;
+    }, 5000, "long multiline composer draft to survive native paste and copy");
+    await ipc.command(["keypress", "Ctrl+u"]);
+
     await ipc.command(["set_property", "clipboard/text", "pause"]);
     await sleep(100);
     await ipc.command(["keypress", "Ctrl+v"]);
@@ -270,7 +281,7 @@ async function main() {
     await waitForExit(mpv, 5000);
     await assertSessionFileRemoved(await logs());
 
-    process.stdout.write("mpv smoke passed: GUI state, clipboard paste/copy, transcript and busy-draft retention, Stop cancellation, warmup, helper restart, persistent runtime, live mutations, interactive approve-once, validated sub-add, single-request policy, and max_actions all worked.\n");
+    process.stdout.write("mpv smoke passed: bounded multiline composer input, GUI state, clipboard paste/copy, transcript and busy-draft retention, Stop cancellation, warmup, helper restart, persistent runtime, live mutations, interactive approve-once, validated sub-add, single-request policy, and max_actions all worked.\n");
   } catch (error) {
     process.stderr.write(`${error.stack ?? error.message}\n`);
     if (mpv) {
